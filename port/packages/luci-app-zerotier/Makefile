@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI for Zerotier
-LUCI_DEPENDS:=+zerotier
+LUCI_DEPENDS:=+luci-base +zerotier
 LUCI_PKGARCH:=all
 
 # Vendored from immortalwrt/luci applications/luci-app-zerotier: the upstream
