@@ -1,0 +1,12 @@
+package openvpn_recipes
+
+# Sample recipes offered by the "Add instance" dialog of luci-app-openvpn.
+# This file is intentionally empty: every recipe only prefills a form, and a
+# missing section is equal to "no preset". Add your own like this:
+#
+# config recipe 'server_tun'
+#         option title    'Server (TUN, 1194/UDP)'
+#         option proto    'udp'
+#         option port     '1194'
+#         option dev      'tun'
+#         option topology 'subnet'
