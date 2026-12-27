@@ -72,6 +72,15 @@ jobs:
           else
             echo "::warning::仓库里没有 port/overlay/target/linux/rtl9617c/base-files/：Lucky 页面可能报错，openvpn-8894 也不会进固件"
           fi
+          # 本地包（openvpn 启动项 / luci-app-openvpn / luci-app-zerotier）也先收好：
+          # reset --hard 会把它们从工作树里删掉，收不回来就等于没提交。
+          rm -rf "$RUNNER_TEMP/keep-pkgs"; mkdir -p "$RUNNER_TEMP/keep-pkgs"
+          if [ -d port/packages ]; then
+            cp -a port/packages/. "$RUNNER_TEMP/keep-pkgs/"
+            echo "本地包已备份：$(find "$RUNNER_TEMP/keep-pkgs" -name Makefile | wc -l) 个 Makefile"
+          else
+            echo "::warning::仓库里没有 port/packages/：openvpn 界面、zerotier 界面、openvpn 启动项都不会进固件"
+          fi
           git remote add upstream https://github.com/LeoooChen/PonWRT-TYFZA1.git
           git fetch upstream main
           git checkout -B ci-build
@@ -79,6 +88,14 @@ jobs:
           # 合并回上游树（cp -a 只补自己的文件，上游原有的 base-files 不动）
           mkdir -p port/overlay/target/linux/rtl9617c/base-files
           cp -a "$RUNNER_TEMP/keep-bf/." port/overlay/target/linux/rtl9617c/base-files/
+          # 上游 port/packages 里已有的包不动，只把自己这两个界面包和 openvpn 启动项补回去
+          mkdir -p port/packages
+          cp -a "$RUNNER_TEMP/keep-pkgs/." port/packages/
+          for d in openvpn-legacy-init luci-app-openvpn luci-app-zerotier; do
+            [ -f "port/packages/$d/Makefile" ] \
+              || { echo "::error::恢复后仍缺 port/packages/$d/Makefile"; exit 1; }
+          done
+          echo "本地包已恢复：$(ls port/packages)"
           sh "$RUNNER_TEMP/apply-lucky-extra.sh" .
           VERSION="$(cat VERSION 2>/dev/null || echo 0.0.0)"
           TAG="v${VERSION}-lucky-r${GITHUB_RUN_NUMBER}"
@@ -100,9 +117,23 @@ jobs:
           fi
 
           for c in luci-app-lucky luci-theme-vantage luci-app-vantage \
-                   openvpn-openssl zerotier mosquitto-client-ssl; do
+                   openvpn-openssl zerotier mosquitto-client-ssl \
+                   openvpn-legacy-init luci-app-openvpn luci-app-zerotier; do
             grep -qx "CONFIG_PACKAGE_${c}=y" port/configs/tyfza1-compat.config \
               || bad "tyfza1-compat.config 里缺 CONFIG_PACKAGE_${c}=y"
+          done
+
+          # 本地包：openvpn 的启动项、openvpn 界面、zerotier 界面
+          for d in openvpn-legacy-init luci-app-openvpn luci-app-zerotier; do
+            [ -f "port/packages/$d/Makefile" ] || bad "缺少本地包 port/packages/$d/Makefile"
+          done
+          for d in luci-app-openvpn luci-app-zerotier; do
+            grep -q 'include $(TOPDIR)/feeds/luci/luci.mk' "port/packages/$d/Makefile" 2>/dev/null \
+              || bad "port/packages/$d/Makefile 没有 include \$(TOPDIR)/feeds/luci/luci.mk（放在 package/ 下必须用绝对路径）"
+          done
+          for f in etc/init.d/openvpn etc/config/openvpn lib/functions/openvpn.sh; do
+            [ -f "port/packages/openvpn-legacy-init/files/$f" ] \
+              || bad "openvpn-legacy-init 缺 files/$f"
           done
 
           if grep -Eq '^CONFIG_PACKAGE_lucky=' port/configs/tyfza1-compat.config; then
@@ -260,6 +291,15 @@ jobs:
           else
             echo "::warning::仓库里没有 port/overlay/target/linux/rtl9617c/base-files/：Lucky 页面可能报错，openvpn-8894 也不会进固件"
           fi
+          # 本地包（openvpn 启动项 / luci-app-openvpn / luci-app-zerotier）也先收好：
+          # reset --hard 会把它们从工作树里删掉，收不回来就等于没提交。
+          rm -rf "$RUNNER_TEMP/keep-pkgs"; mkdir -p "$RUNNER_TEMP/keep-pkgs"
+          if [ -d port/packages ]; then
+            cp -a port/packages/. "$RUNNER_TEMP/keep-pkgs/"
+            echo "本地包已备份：$(find "$RUNNER_TEMP/keep-pkgs" -name Makefile | wc -l) 个 Makefile"
+          else
+            echo "::warning::仓库里没有 port/packages/：openvpn 界面、zerotier 界面、openvpn 启动项都不会进固件"
+          fi
           git remote add upstream https://github.com/LeoooChen/PonWRT-TYFZA1.git
           git fetch upstream main
           git checkout -B ci-build
@@ -267,6 +307,14 @@ jobs:
           # 合并回上游树（cp -a 只补自己的文件，上游原有的 base-files 不动）
           mkdir -p port/overlay/target/linux/rtl9617c/base-files
           cp -a "$RUNNER_TEMP/keep-bf/." port/overlay/target/linux/rtl9617c/base-files/
+          # 上游 port/packages 里已有的包不动，只把自己这两个界面包和 openvpn 启动项补回去
+          mkdir -p port/packages
+          cp -a "$RUNNER_TEMP/keep-pkgs/." port/packages/
+          for d in openvpn-legacy-init luci-app-openvpn luci-app-zerotier; do
+            [ -f "port/packages/$d/Makefile" ] \
+              || { echo "::error::恢复后仍缺 port/packages/$d/Makefile"; exit 1; }
+          done
+          echo "本地包已恢复：$(ls port/packages)"
           sh "$RUNNER_TEMP/apply-lucky-extra.sh" .
           VERSION="$(cat VERSION 2>/dev/null || echo 0.0.0)"
           TAG="v${VERSION}-lucky-r${GITHUB_RUN_NUMBER}"
