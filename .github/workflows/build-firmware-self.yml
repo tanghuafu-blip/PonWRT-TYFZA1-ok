@@ -131,10 +131,18 @@ jobs:
             grep -q 'include $(TOPDIR)/feeds/luci/luci.mk' "port/packages/$d/Makefile" 2>/dev/null \
               || bad "port/packages/$d/Makefile 没有 include \$(TOPDIR)/feeds/luci/luci.mk（放在 package/ 下必须用绝对路径）"
           done
-          for f in etc/init.d/openvpn etc/config/openvpn lib/functions/openvpn.sh; do
-            [ -f "port/packages/openvpn-legacy-init/files/$f" ] \
-              || bad "openvpn-legacy-init 缺 files/$f"
+          # files/ 里放的是源文件名，安装目标路径由 Makefile 里的 INSTALL_BIN 决定：
+          #   files/openvpn.init   → /etc/init.d/openvpn
+          #   files/openvpn.config → /etc/config/openvpn
+          #   files/lib/functions/openvpn.sh → /lib/functions/openvpn.sh
+          for f in files/openvpn.init files/openvpn.config files/lib/functions/openvpn.sh; do
+            [ -f "port/packages/openvpn-legacy-init/$f" ] \
+              || bad "openvpn-legacy-init 缺 $f"
           done
+          grep -q '/etc/init.d/openvpn' port/packages/openvpn-legacy-init/Makefile \
+            || bad "openvpn-legacy-init/Makefile 里没有把 files/openvpn.init 装到 /etc/init.d/openvpn"
+          grep -q '/etc/config/openvpn' port/packages/openvpn-legacy-init/Makefile \
+            || bad "openvpn-legacy-init/Makefile 里没有把 files/openvpn.config 装到 /etc/config/openvpn"
 
           if grep -Eq '^CONFIG_PACKAGE_lucky=' port/configs/tyfza1-compat.config; then
             bad "compat.config 里出现了 CONFIG_PACKAGE_lucky=：上游 scripts/embed_kmods.sh 会把这个文件里所有 =m 的包 apk fetch 预置进 /usr/share/tyfza1/kmods/，核心又以离线包形式塞回固件（实测 +13.7MB）。lucky 的选择只能写 .config"
