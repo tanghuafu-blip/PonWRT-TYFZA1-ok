@@ -9,6 +9,11 @@
 #
 # 用法：  sh apply-lucky-extra.sh /path/to/PonWRT-TYFZA1
 #         SKIP_NET_CHECK=1 sh apply-lucky-extra.sh .      # 不联网校验源地址
+#
+# v12（本次）：luci-app-openvpn / luci-app-zerotier / openvpn-legacy-init 改成
+# "仓库内本地包"，由 prepare_luci_feeds.sh 拷进 OpenWrt 源码树的 package/。
+# 原因：上游 openwrt/luci 里这两个界面已经没有了，靠 git clone + sed 改 luci.mk
+# 路径会在 `make defconfig` 处炸（sed 里 $(TOPDIR) 会被 shell 当命令替换，替换成空）。
 set -eu
 
 ROOT=${1:-$(pwd)}
@@ -22,17 +27,18 @@ vantage|https://github.com/anothaDev/luci-theme-vantage.git'
 # 从上面这些 feed 里要装进固件的包（会 feeds install）
 FEED_PKGS='lucky luci-app-lucky luci-theme-vantage luci-app-vantage'
 
-# 官方 feed 里没有、要从别的仓库取源码的 LuCI 应用：  名字|仓库|在仓库里的目录
-EXT_APPS='luci-app-zerotier|https://github.com/immortalwrt/luci.git|applications/luci-app-zerotier'
+# 仓库内本地包：目录名 = 包名，放 port/packages/<目录名>/，由本脚本拷进源码树
+#   openvpn-legacy-init  → /etc/init.d/openvpn + /etc/config/openvpn + lib/functions
+#                          （上游 openvpn 2.7.x 已删掉这三个文件，不补就没有启动项）
+#   luci-app-openvpn     → OpenVPN 的 Lua 界面（lua 版，需要 luci-compat，本仓库已 =y）
+#   luci-app-zerotier    → ZeroTier 的 JS 界面（上游 openwrt/luci 也没有了）
+LOCAL_APPS='openvpn-legacy-init luci-app-openvpn luci-app-zerotier'
 
 # 全部要编进固件的包（写进 tyfza1-compat.config，=y）
-PKGS='luci-app-lucky luci-theme-vantage luci-app-vantage openvpn-openssl zerotier mosquitto-client-ssl'
+PKGS='luci-app-lucky luci-theme-vantage luci-app-vantage openvpn-openssl zerotier mosquitto-client-ssl openvpn-legacy-init luci-app-openvpn luci-app-zerotier'
 
 # 只编译成 apk、不装进固件的包（写 =m）：lucky 核心太大，单独上传
 MOD_PKGS='lucky'
-
-# 本地包/翻译包：不在 feeds 里，靠 sed 写进 .config，编不过不报错
-SOFT_PKGS='luci-app-zerotier luci-i18n-zerotier-zh-cn luci-i18n-vantage-theme-zh-cn luci-i18n-vantage-zh-cn'
 
 # ============ 2. 内部变量 ============
 
@@ -68,10 +74,15 @@ exit 1
 done
 say '1/5' "仓库检查通过：$ROOT"
 [ -d port/overlay/target/linux/rtl9617c/base-files ] \
-|| echo '  提示：没有 port/overlay/target/linux/rtl9617c/base-files/，Lucky 页面会报错、openvpn-8894 不会进固件' >&2
+|| echo '  提示：没有 port/overlay/target/linux/rtl9617c/base-files/，Lucky 页面会报错、openvpn-8894 不会进固件'
+for d in $LOCAL_APPS; do
+[ -f "port/packages/$d/Makefile" ] \
+|| echo "  提示：缺 port/packages/$d/Makefile，编译时 defconfig 会把这个包丢掉" >&2
+done
 BEFORE=$(cksum configs/feeds.conf port/configs/tyfza1-compat.config scripts/prepare_luci_feeds.sh)
 echo "  要加的源：$(echo $FEED_NAMES)"
 echo "  装进固件（=y）：$PKGS"
+echo "  仓库内本地包：$LOCAL_APPS"
 echo "  只编不装（=m）：$MOD_PKGS   ← lucky 核心太大，后期单独上传"
 
 # ============ 4. ② 先加源地址 ============
@@ -141,7 +152,7 @@ TMP=$(mktemp)
 strip_section scripts/prepare_luci_feeds.sh > "$TMP"
 {
 printf '\n'
-printf '# --- tyfza1-extra BEGIN: lucky / vantage / luci-app-zerotier ---\n'
+printf '# --- tyfza1-extra BEGIN: lucky / vantage / openvpn / zerotier ---\n'
 printf '# 由 apply-lucky-extra.sh 生成，每次运行整段重写，别手改这里。\n'
 printf '# 单测 fixture 只拷了 scripts/ 和 configs/，有 port/configs 才算真仓库。\n'
 printf 'if [ -f "$P/port/configs/tyfza1-compat.config" ]; then\n'
@@ -188,29 +199,24 @@ else
 echo "warning: 找不到 $LUCKY_MENU，菜单可能因缺 /etc/config/lucky 而隐藏" >&2
 fi
 LUCKY_DEPS
-printf '# ② 官方 LuCI feed 里没有的应用：取别的仓库最新源码放到 package/\n'
-echo "$EXT_APPS" | while IFS='|' read -r app repo path; do
-[ -n "$app" ] || continue
-printf 'APP="%s"\n' "$app"
-printf 'SRC="$TREE/.$APP-src"\n'
-printf 'if [ ! -d "$TREE/package/$APP" ]; then\n'
-printf 'rm -rf "$SRC"\n'
-printf 'git clone --depth=1 %s "$SRC"\n' "$repo"
-printf 'cp -a "$SRC/%s" "$TREE/package/$APP"\n' "$path"
-printf 'rm -rf "$SRC"\n'
+printf '# ② 仓库内本地包：port/packages/<名> → 源码树 package/<名>\n'
+printf '# git reset --hard 会把它们从工作树冲掉，workflow 已备份并在 reset 后合并回\n'
+printf '# port/packages；这里再铺进 OpenWrt 源码树，让 defconfig 能看见这些包。\n'
+printf 'for app in %s; do\n' "$LOCAL_APPS"
+printf 'if [ ! -f "$P/port/packages/$app/Makefile" ]; then\n'
+printf 'echo "::error::缺少本地包 $P/port/packages/$app/Makefile（仓库里没提交？）" >&2\n'
+printf 'exit 1\n'
 printf 'fi\n'
-printf 'test -f "$TREE/package/$APP/Makefile" || { echo "missing package/$APP/Makefile" >&2; exit 1; }\n'
-printf 'sed -i "s#^include \\.\\./\\.\\./luci\\.mk#include $(TOPDIR)/feeds/luci/luci.mk#" "$TREE/package/$APP/Makefile"\n'
-printf 'grep -q "feeds/luci/luci.mk" "$TREE/package/$APP/Makefile" || echo "warning: $APP 的 Makefile 没有 include feeds/luci/luci.mk" >&2\n'
-done
+printf 'rm -rf "$TREE/package/$app"\n'
+printf 'cp -a "$P/port/packages/$app" "$TREE/package/$app"\n'
+printf 'done\n'
+printf 'for app in luci-app-openvpn luci-app-zerotier; do\n'
+printf 'grep -q "feeds/luci/luci.mk" "$TREE/package/$app/Makefile" \\\n'
+printf '|| echo "warning: $app 的 Makefile 没有 include feeds/luci/luci.mk" >&2\n'
+printf 'done\n'
 printf '# ③ 再装包（.config 里那套 install 列表在这些 feed 出现前就算过了）\n'
 printf './scripts/feeds install %s\n' "$FEED_PKGS"
-printf '# ④ 本地包/翻译包直接写进 .config（去重，避免 is not set 冲突）\n'
-printf 'for pkg in %s; do\n' "$SOFT_PKGS"
-printf 'sed -i "/^CONFIG_PACKAGE_$pkg=/d" .config\n'
-printf 'sed -i "/^# CONFIG_PACKAGE_$pkg is not set$/d" .config\n'
-printf 'echo "CONFIG_PACKAGE_$pkg=y" >> .config\n'
-printf 'done\n'
+printf '# ④ 本地包的 =y 已经写进 compat.config，defconfig 之后由 build.sh 统一校验\n'
 printf '# ⑥ lucky 核心只编不装：=m 只写 .config，绝不写 compat.config\n'
 printf '# （embed_kmods.sh 会把 compat.config 里所有 =m 的 apk 预置进固件，体积就白省了）\n'
 printf 'for pkg in %s; do\n' "$MOD_PKGS"
@@ -246,7 +252,7 @@ printf 'fi\n'
 printf '# --- tyfza1-extra END ---\n'
 } >> "$TMP"
 mv "$TMP" scripts/prepare_luci_feeds.sh
-echo "  已追加 feeds update → 取外部 app → feeds install → 写入 .config"
+echo "  已追加 feeds update → 铺本地包 → feeds install → 写入 lucky=m"
 
 # ============ 7. ⑤ 汇总 ============
 
@@ -261,7 +267,7 @@ echo ''
 echo "版本策略：以下全部跟随各自默认分支最新，不锁 commit"
 echo "  lucky           https://github.com/gdy666/luci-app-lucky.git"
 echo "  Vantage 主题/应用 https://github.com/anothaDev/luci-theme-vantage.git"
-echo "  luci-app-zerotier https://github.com/immortalwrt/luci.git"
+echo "  openvpn / zerotier 界面与 openvpn 启动项：仓库内 port/packages/ 本地包（已固化，不再 git clone）"
 echo ''
 echo "注意：不锁版本，同一份配置不同时间可能编出不同固件。"
 echo "上游更新后：git pull，再执行本脚本即可。"
