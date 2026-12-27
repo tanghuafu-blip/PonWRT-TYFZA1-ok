@@ -64,7 +64,7 @@ workflow 在 reset --hard 前把它们备份，reset 后合并回 port/packages/
   注意：port/overlay/target/linux/rtl9617c/base-files/ 千万别删，workflow 要用它。
 
 
-四、apply-lucky-extra.sh（v12）改了什么
+四、apply-lucky-extra.sh（v13）改了什么
 ---------------------------------------
 
   * 新增 LOCAL_APPS 变量：openvpn-legacy-init luci-app-openvpn luci-app-zerotier
@@ -77,6 +77,11 @@ workflow 在 reset --hard 前把它们备份，reset 后合并回 port/packages/
     并检查 Makefile 是否用了 feeds/luci/luci.mk、缺包直接 ::error:: 退出
   * 删掉 SOFT_PKGS 往 .config 直接 echo 的做法（那个不校验包是否存在，
     就是"选了没编进去"的第二个来源），全部改成走 compat 的 =y
+  * v13 新增"自愈"：开头检查 port/packages/<包>/Makefile 在不在，
+    不在就从 GITHUB_SHA（触发本次构建的提交）里
+        git checkout "$GITHUB_SHA" -- port/packages
+    把已提交的本地包捞回工作树。这样即使 workflow 还是旧的（没做 keep-pkgs 备份），
+    也不会再出现 "缺少本地包 .../port/packages/openvpn-legacy-init/Makefile" 而中断。
   * lucky 的 =m、+lucky 依赖剥离、菜单 uci 门控剥离、LUCKY_FILES 骨架预置，全部原样保留
   * 仍然是幂等：连跑两次，三个文件字节不变
 
@@ -86,8 +91,8 @@ workflow 在 reset --hard 前把它们备份，reset 后合并回 port/packages/
       scripts/prepare_luci_feeds.sh
 
 
-五、workflow 改了什么
----------------------
+五、workflow 改了什么（可选，但推荐一起换）
+-------------------------------------------
 
 在 verify 和 build 两个 job 的"拉上游最新 main 并打补丁"步骤里：
 
@@ -105,15 +110,24 @@ workflow 在 reset --hard 前把它们备份，reset 后合并回 port/packages/
       openvpn-legacy-init  luci-app-openvpn  luci-app-zerotier
 另外增加了两个检查：
       luci-app-*/Makefile 必须 include $(TOPDIR)/feeds/luci/luci.mk
-      openvpn-legacy-init/files/ 下三个文件必须都在
+      openvpn-legacy-init 必须有 files/openvpn.init、files/openvpn.config、
+      files/lib/functions/openvpn.sh，且 Makefile 里确实把前两个装到
+      /etc/init.d/openvpn、/etc/config/openvpn
+      （注意：files/ 里放的是源文件名，不是安装后的 /etc/init.d/... 路径）
+
+  不换 workflow 也能跑：v13 的脚本会自己从 GITHUB_SHA 把 port/packages 捞回来。
+  换了 workflow 只是多一层保险（reset 前后显式备份/恢复 + 立刻失败），建议一起换。
+
+  怎么判断有没有换成功：仓库里 .github/workflows/build-firmware-self.yml
+  原版是 24997 字节，换过的这版是 28160 字节。
 
 
 六、编完怎么验（不用等固件开机）
 --------------------------------
 
 Actions 的日志里搜这几行：
-  本地包已备份：3 个 Makefile
-  本地包已恢复：luci-app-openvpn luci-app-tyfza1-pon luci-app-zerotier ...
+  本地包已备份：3 个 Makefile            ← 换了 workflow 才有
+  已从 <sha> 恢复 port/packages           ← 没换 workflow 时由 v13 脚本自己恢复
   预置核心脚本骨架：4/4
 
 固件起来以后：

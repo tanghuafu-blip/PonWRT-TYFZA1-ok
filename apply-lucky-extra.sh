@@ -75,9 +75,32 @@ done
 say '1/5' "仓库检查通过：$ROOT"
 [ -d port/overlay/target/linux/rtl9617c/base-files ] \
 || echo '  提示：没有 port/overlay/target/linux/rtl9617c/base-files/，Lucky 页面会报错、openvpn-8894 不会进固件'
+
+# CI 里 workflow 会 git reset --hard 换成上游最新 main，已提交的 port/packages 会被删掉。
+# 这里从触发本次构建的那个提交（GITHUB_SHA）把 port/packages 捞回来，所以就算 workflow
+# 没换成本仓库的新版（没有 keep-pkgs 备份那几步），本地包也不会丢。
+need_restore=0
+for d in $LOCAL_APPS; do
+[ -f "port/packages/$d/Makefile" ] || need_restore=1
+done
+if [ "$need_restore" = 1 ]; then
+if git rev-parse --git-dir >/dev/null 2>&1; then
+echo '  本地包不在工作树里（多半是 git reset --hard 冲掉了），从 git 里恢复：'
+for ref in "${GITHUB_SHA:-}" origin/main origin/master; do
+[ -n "$ref" ] || continue
+if git checkout "$ref" -- port/packages 2>/dev/null; then
+echo "    已从 $ref 恢复 port/packages"
+break
+fi
+done
+else
+echo '  警告：当前目录不是 git 仓库，无法自动恢复本地包' >&2
+fi
+fi
+
 for d in $LOCAL_APPS; do
 [ -f "port/packages/$d/Makefile" ] \
-|| echo "  提示：缺 port/packages/$d/Makefile，编译时 defconfig 会把这个包丢掉" >&2
+|| echo "  提示：缺 port/packages/$d/Makefile（没提交？git 恢复也失败？），编译时 defconfig 会把这个包丢掉" >&2
 done
 BEFORE=$(cksum configs/feeds.conf port/configs/tyfza1-compat.config scripts/prepare_luci_feeds.sh)
 echo "  要加的源：$(echo $FEED_NAMES)"
