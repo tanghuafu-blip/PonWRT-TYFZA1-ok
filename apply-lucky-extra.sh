@@ -74,7 +74,7 @@ exit 1
 done
 say '1/5' "仓库检查通过：$ROOT"
 [ -d port/overlay/target/linux/rtl9617c/base-files ] \
-|| echo '  提示：没有 port/overlay/target/linux/rtl9617c/base-files/，Lucky 页面会报错、openvpn-8894 不会进固件'
+|| echo '  提示：没有 port/overlay/target/linux/rtl9617c/base-files/，Lucky 页面会报错'
 
 # CI 里 workflow 会 git reset --hard 换成上游最新 main，已提交的 port/packages 会被删掉。
 # 这里从触发本次构建的那个提交（GITHUB_SHA）把 port/packages 捞回来，所以就算 workflow
