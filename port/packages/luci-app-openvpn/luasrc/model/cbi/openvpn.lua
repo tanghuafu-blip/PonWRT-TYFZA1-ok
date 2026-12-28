@@ -33,13 +33,64 @@ uci:foreach( "openvpn_recipes", "openvpn_recipe",
 	end
 )
 
+-- 进程存活判定：直接看 /proc/<pid>/cmdline，不依赖 nixio.kill / kill -0。
+-- 僵尸进程 cmdline 为空 → 视为已退出；pid 被别的程序复用 → cmdline 不含 openvpn → 判死。
+local function pidAlive(pid)
+	if not pid then return false end
+	local f = io.open("/proc/" .. pid .. "/cmdline", "rb")
+	if not f then return false end
+	local c = f:read("*all")
+	f:close()
+	return c ~= nil and #c > 0 and c:find("openvpn", 1, true) ~= nil
+end
+
+-- ③ procd/ubus 权威查询：本机的 /etc/init.d/openvpn 是 USE_PROCD 脚本，
+--    实例名就是 uci 段名，ubus 里能看到 running/pid，不受 ps 输出格式影响。
+local function pidFromUbus(section)
+	local raw = sys.exec("ubus call service list '{\"name\":\"openvpn\",\"verbose\":true}' 2>/dev/null")
+	if not raw or #raw == 0 then return nil end
+	local pos = raw:find('"' .. section .. '"', 1, true)
+	if not pos then return nil end
+	local blk = raw:sub(pos, pos + 400)
+	if not blk:match('"running"%s*:%s*true') then return nil end
+	local n = tonumber(blk:match('"pid"%s*:%s*(%d+)'))
+	if n and pidAlive(n) then return n end
+	return nil
+end
 function s.getPID(section) -- Universal function which returns valid pid # or nil
+	-- ⓪ 先问 procd（最权威，和 LuCI 启动项页面同源）
+	local upid = pidFromUbus(section)
+	if upid then return upid end
+
+	-- ① 老办法：在 ps 输出里找 openvpn(<section>)
 	local pid = sys.exec("%s | grep -w '[o]penvpn(%s)'" % { psstring, section })
 	if pid and #pid > 0 then
-		return tonumber(pid:match("^%s*(%d+)"))
-	else
-		return nil
+		local n = tonumber(pid:match("(%d+)"))
+		if n and pidAlive(n) then
+			return n
+		end
 	end
+
+	-- ② 兜底：ps 被截断、带树形前缀（ps axfw 的 \_）或不是 BusyBox ps 时，
+	--    直接读 /proc/*/cmdline。只认可执行文件是 /usr/sbin/openvpn 的进程，
+	--    避免把本条 sh -c 自己（命令行里也含 openvpn(section) 字样）当成实例。
+	--    同时兼容 netifd proto 启动的进程（syslog 名是 openvpn_<iface>）。
+	local found = sys.exec(
+		"for d in /proc/[0-9]*; do "
+		.. "c=$(tr '\\0' ' ' < $d/cmdline 2>/dev/null); "
+		.. "case \"$c\" in "
+		.. "/usr/sbin/openvpn*\"openvpn(" .. section .. ")\"*) echo ${d#/proc/}; break ;; "
+		.. "/usr/sbin/openvpn*\"openvpn_" .. section .. "\"*) echo ${d#/proc/}; break ;; "
+		.. "esac; "
+		.. "done"
+	)
+	if found and #found > 0 then
+		local n = found:match("(%d+)")
+		if n then
+			return tonumber(n)
+		end
+	end
+	return nil
 end
 
 function s.parse(self, section)
@@ -107,10 +158,8 @@ s:option( Flag, "enabled", translate("Enabled") )
 local active = s:option( DummyValue, "_active", translate("Started") )
 function active.cfgvalue(self, section)
 	local pid = s.getPID(section)
-	if pid ~= nil then
-		return (sys.process.signal(pid, 0))
-			and translatef("yes (%i)", pid)
-			or  translate("no")
+	if pidAlive(pid) then
+		return translatef("yes (%i)", pid)
 	end
 	return translate("no")
 end
@@ -121,8 +170,7 @@ updown.redirect = luci.dispatcher.build_url(
 	"admin", "vpn", "openvpn"
 )
 function updown.cbid(self, section)
-	local pid = s.getPID(section)
-	self._state = pid ~= nil and sys.process.signal(pid, 0)
+	self._state = pidAlive(s.getPID(section))
 	self.option = self._state and "stop" or "start"
 	return AbstractValue.cbid(self, section)
 end
